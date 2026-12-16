@@ -1,0 +1,197 @@
+import serial
+import csv
+import time
+import matplotlib.pyplot as plt
+import serial.tools.list_ports
+from datetime import datetime
+
+    # Dictionary met instellingen
+print("=== Temperatuurmonitor instellingen ===")
+#Nucleo detecteren en poort instellen (Ai heeft geholpen met de detectie van de poort)
+def detecteer_com_poort():
+    poorten = serial.tools.list_ports.comports()
+
+    for poort in poorten:
+        if "STMicroelectronics" in poort.description:
+            print("Nucleo gevonden:", poort.device)
+            return poort.device
+
+    print("Geen Nucleo gevonden!")
+    return None
+
+instellingen = {
+    "poort": detecteer_com_poort(),
+    "max_metingen": int(input("Hoeveel metingen wil je uitvoeren? "))
+}
+
+wachttijd = float(input("Hoeveel seconden tussen elke meting? "))
+
+
+#Zelf Geschreven klasse voor sensoren
+
+class Sensor:
+
+    def meet_temperatuur(self):
+        raise NotImplementedError
+
+
+# Afgeleide klasse voor Nucleo-sensor
+class NucleoSensor(Sensor):
+
+    def __init__(self, poort):
+        self.verbinding = serial.Serial(poort, 9600, timeout=2)
+
+    def meet_temperatuur(self):
+
+        gegevens = self.verbinding.readline().decode().strip()
+
+        if gegevens.startswith("TEMP:"):
+            temperatuur = float(
+                gegevens.replace("TEMP:", "")
+            )
+
+            return temperatuur
+
+        return None
+
+    def sluiten(self):
+        if self.verbinding.is_open:
+            self.verbinding.close()
+
+# Afgeleide klasse voor test-sensor met een polymorfe implementatie van de meet_temperatuur methode
+class TestSensor(Sensor):
+
+    def meet_temperatuur(self):
+        return 25.0
+
+
+
+# Hoofdprogramma
+
+
+def main():
+
+
+
+    # Tuple met temperatuurgrenzen
+    grenzen = (15, 35)
+
+    # Lists voor de grafiek
+    temperaturen = []
+    tijden = []
+
+    # Polymorf:
+    # Beide objecten hebben dezelfde methode.
+    sensor = NucleoSensor(instellingen["poort"])
+
+    sensoren = [sensor, TestSensor()]
+
+#De Kleurcodes heeft Ai mee geholpen
+    print("\033[92mTemperatuurmonitor gestart!\033[0m")
+    print("\033[93mKlik op Ctrl + C om de metingen te stoppen.\033[0m")
+    print("\033[94mVorige metingen worden ingelezen...\033[0m")
+    time.sleep(5)
+
+    try:
+
+        # CSV-bestand openen en vorige gegevens inlezen
+        with open("gegevens.csv", "r", newline="") as bestand:
+
+            lezer = csv.reader(bestand)
+
+            for rij in lezer:
+                print("Vorige meting:", rij)
+
+    except FileNotFoundError:
+        print("Nog geen bestaand CSV-bestand gevonden.")
+
+    try:
+
+        # CSV-bestand openen om nieuwe gegevens op te slaan
+        with open("gegevens.csv", "a", newline="") as bestand:
+
+            schrijver = csv.writer(bestand)
+
+            # Kolomnamen toevoegen als bestand leeg is
+            if bestand.tell() == 0:
+                schrijver.writerow(
+                    ["Datum", "Tijd", "Temperatuur"]
+                )
+
+            aantal_metingen = 0
+
+            while aantal_metingen < instellingen["max_metingen"]:
+
+                # Temperatuur meten
+                temperatuur = sensoren[0].meet_temperatuur()
+
+                if temperatuur is not None:
+
+                    # Datum en tijd ophalen
+                    nu = datetime.now()
+
+                    datum = nu.strftime("%d-%m-%Y")
+                    tijdstip = nu.strftime("%H:%M:%S")
+
+                    # Gegevens bewaren 
+                    temperaturen.append(temperatuur)
+                    tijden.append(tijdstip)
+            
+                    # Temperatuur controleren en zeggen of het laag hoog of normaal is
+                    if temperatuur < grenzen[0]:
+                        print("Temperatuur is laag!")
+
+                    elif temperatuur > grenzen[1]:
+                        print("Temperatuur is hoog!")
+
+                    else:
+                        print("Temperatuur is normaal.")
+
+                    # Gegevens opslaan in CSV
+                    schrijver.writerow([
+                        datum, tijdstip, temperatuur
+                    ])
+                    #Gegevens die tijdelijk in het geheugen zitten naar het bestand sturen
+                    bestand.flush()
+
+                    #Kleurcode met ai gedaan voor de tijdstip en temperatuur
+                    print(f"\033[94m{tijdstip}\033[0m - \033[92m{temperatuur:.2f} °C\033[0m")
+
+                    aantal_metingen += 1
+
+                time.sleep(wachttijd)
+
+    except KeyboardInterrupt:
+        print("Meting handmatig gestopt.")
+
+    except (ValueError, OSError, serial.SerialException) as fout:
+        print("Er is een fout opgetreden:", fout)
+
+    finally:
+        sensor.sluiten()
+
+    # Gemiddelde temperatuur berekenen
+    if temperaturen:
+
+        gemiddelde = sum(temperaturen) / len(temperaturen)
+
+        print("\nResultaten:")
+        print("Aantal metingen:", len(temperaturen))
+        print("Gemiddelde:", round(gemiddelde, 2), "°C")
+     
+
+        # Grafiek maken
+        plt.plot(tijden, temperaturen, marker="o")
+
+        plt.title("Temperatuur Nucleo")
+        plt.xlabel("Tijd")
+        plt.ylabel("Temperatuur (°C)")
+
+        plt.grid()
+        plt.xticks(rotation=45)
+        plt.tight_layout()
+
+        plt.show()
+
+
+main()
